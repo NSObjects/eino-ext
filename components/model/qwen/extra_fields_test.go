@@ -119,4 +119,36 @@ func TestExtraFieldsMergeWithEnableThinking(t *testing.T) {
 			t.Errorf("caller's map was modified: %v", fields)
 		}
 	})
+
+	t.Run("last extra fields option replaces earlier fields", func(t *testing.T) {
+		body := generateRequestBody(t, &ChatModelConfig{EnableThinking: &enable},
+			WithExtraFields(map[string]any{"enable_search": true}),
+			WithExtraFields(map[string]any{"custom_field": "last"}))
+		if _, ok := body["enable_search"]; ok {
+			t.Errorf("earlier extra fields survived: %v", body)
+		}
+		if body["custom_field"] != "last" || body["enable_thinking"] != true {
+			t.Errorf("unexpected request body: %v", body)
+		}
+	})
+
+	t.Run("nil extra fields clears earlier caller fields", func(t *testing.T) {
+		body := generateRequestBody(t, &ChatModelConfig{EnableThinking: &enable},
+			WithExtraFields(map[string]any{"enable_search": true}), WithExtraFields(nil))
+		if _, ok := body["enable_search"]; ok {
+			t.Errorf("earlier extra fields survived: %v", body)
+		}
+		if body["enable_thinking"] != true {
+			t.Errorf("derived thinking field missing: %v", body)
+		}
+	})
+
+	t.Run("nested caller value replaces derived value", func(t *testing.T) {
+		body := generateRequestBody(t, &ChatModelConfig{EnableThinking: &enable},
+			WithExtraFields(map[string]any{"chat_template_kwargs": map[string]any{"enable_thinking": false, "custom": true}, "enable_thinking": false}))
+		kwargs, ok := body["chat_template_kwargs"].(map[string]any)
+		if !ok || kwargs["enable_thinking"] != false || kwargs["custom"] != true || body["enable_thinking"] != false {
+			t.Errorf("caller overrides not preserved: %v", body)
+		}
+	})
 }
