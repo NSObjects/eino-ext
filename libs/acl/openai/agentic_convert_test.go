@@ -583,6 +583,45 @@ func TestChunkConverter(t *testing.T) {
 		assert.Equal(t, 2, out4.ContentBlocks[0].StreamingMeta.Index)
 	})
 
+	t.Run("interleaved tool deltas retain block identity", func(t *testing.T) {
+		conv := newChunkConverter()
+		chunks := []*schema.Message{
+			{Role: schema.Assistant, Content: "before"},
+			{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{Index: intPtr(0), ID: "a", Function: schema.FunctionCall{Name: "first", Arguments: `{"x":`}}}},
+			{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{Index: intPtr(1), ID: "b", Function: schema.FunctionCall{Name: "second", Arguments: `{"y":`}}}},
+			{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{Index: intPtr(0), Function: schema.FunctionCall{Arguments: "1}"}}}},
+			{Role: schema.Assistant, Content: "between"},
+			{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{Index: intPtr(1), Function: schema.FunctionCall{Arguments: "2}"}}}},
+			{Role: schema.Assistant, Content: "after"},
+		}
+		want := []int{0, 1, 2, 1, 3, 2, 4}
+		var frames []*schema.AgenticMessage
+		for i, chunk := range chunks {
+			frame, err := conv.convert(chunk)
+			if err != nil || len(frame.ContentBlocks) != 1 {
+				t.Fatalf("chunk %d: frame=%v err=%v", i, frame, err)
+			}
+			assert.Equal(t, want[i], frame.ContentBlocks[0].StreamingMeta.Index)
+			frames = append(frames, frame)
+		}
+		msg, err := schema.ConcatAgenticMessages(frames)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.ContentBlocks) != 5 {
+			t.Fatalf("expected five blocks, got %d", len(msg.ContentBlocks))
+		}
+		assert.Equal(t, "before", msg.ContentBlocks[0].AssistantGenText.Text)
+		assert.Equal(t, "a", msg.ContentBlocks[1].FunctionToolCall.CallID)
+		assert.Equal(t, "first", msg.ContentBlocks[1].FunctionToolCall.Name)
+		assert.Equal(t, `{"x":1}`, msg.ContentBlocks[1].FunctionToolCall.Arguments)
+		assert.Equal(t, "b", msg.ContentBlocks[2].FunctionToolCall.CallID)
+		assert.Equal(t, "second", msg.ContentBlocks[2].FunctionToolCall.Name)
+		assert.Equal(t, `{"y":2}`, msg.ContentBlocks[2].FunctionToolCall.Arguments)
+		assert.Equal(t, "between", msg.ContentBlocks[3].AssistantGenText.Text)
+		assert.Equal(t, "after", msg.ContentBlocks[4].AssistantGenText.Text)
+	})
+
 	t.Run("multiContent with source index changes", func(t *testing.T) {
 		conv := newChunkConverter()
 

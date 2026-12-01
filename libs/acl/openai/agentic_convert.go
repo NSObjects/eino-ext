@@ -88,47 +88,44 @@ func messageToAgenticMessage(msg *schema.Message) (*schema.AgenticMessage, error
 }
 
 type chunkConverter struct {
-	curIndex              int
-	lastContentType       schema.ContentBlockType
-	lastContentPartIndex  int
-	lastToolCallIndex     int
-	started               bool
-	inToolCalls           bool
+	nextIndex            int
+	contentIndex         int
+	lastContentType      schema.ContentBlockType
+	lastContentPartIndex int
+	inContent            bool
+	toolCallIndices      map[int]int
 }
 
 func newChunkConverter() *chunkConverter {
-	return &chunkConverter{}
+	return &chunkConverter{toolCallIndices: make(map[int]int)}
 }
 
-func (c *chunkConverter) advanceContent(blockType schema.ContentBlockType, sourceIndex int) {
-	if !c.started {
-		c.started = true
-		c.lastContentType = blockType
-		c.lastContentPartIndex = sourceIndex
-		return
-	}
-	if blockType != c.lastContentType || sourceIndex != c.lastContentPartIndex {
-		c.curIndex++
-		c.lastContentType = blockType
-		c.lastContentPartIndex = sourceIndex
-	}
+func (c *chunkConverter) allocateIndex() int {
+	index := c.nextIndex
+	c.nextIndex++
+	return index
 }
 
-func (c *chunkConverter) advanceToolCall(toolCallIndex int) {
-	if !c.inToolCalls {
-		c.inToolCalls = true
-		if c.started {
-			c.curIndex++
-		} else {
-			c.started = true
-		}
-		c.lastToolCallIndex = toolCallIndex
-		return
+func (c *chunkConverter) advanceContent(blockType schema.ContentBlockType, sourceIndex int) int {
+	if !c.inContent || blockType != c.lastContentType || sourceIndex != c.lastContentPartIndex {
+		c.contentIndex = c.allocateIndex()
+		c.lastContentType = blockType
+		c.lastContentPartIndex = sourceIndex
+		c.inContent = true
 	}
-	if toolCallIndex != c.lastToolCallIndex {
-		c.curIndex++
-		c.lastToolCallIndex = toolCallIndex
+	return c.contentIndex
+}
+
+func (c *chunkConverter) advanceToolCall(toolCallIndex int) int {
+	c.inContent = false
+	// A provider may interleave deltas for multiple calls or emit text between
+	// deltas. Each source tool index owns one block for the entire stream.
+	if index, ok := c.toolCallIndices[toolCallIndex]; ok {
+		return index
 	}
+	index := c.allocateIndex()
+	c.toolCallIndices[toolCallIndex] = index
+	return index
 }
 
 func (c *chunkConverter) convert(msg *schema.Message) (*schema.AgenticMessage, error) {
@@ -143,9 +140,9 @@ func (c *chunkConverter) convert(msg *schema.Message) (*schema.AgenticMessage, e
 	multiContentHasText := multiContentContainsType(msg.AssistantGenMultiContent, schema.ChatMessagePartTypeText)
 
 	if !multiContentHasReasoning && len(msg.ReasoningContent) > 0 {
-		c.advanceContent(schema.ContentBlockTypeReasoning, -1)
+		index := c.advanceContent(schema.ContentBlockTypeReasoning, -1)
 		block := schema.NewContentBlock(&schema.Reasoning{Text: msg.ReasoningContent})
-		block.StreamingMeta = &schema.StreamingMeta{Index: c.curIndex}
+		block.StreamingMeta = &schema.StreamingMeta{Index: index}
 		out.ContentBlocks = append(out.ContentBlocks, block)
 	}
 
@@ -159,16 +156,16 @@ func (c *chunkConverter) convert(msg *schema.Message) (*schema.AgenticMessage, e
 			if err != nil {
 				return nil, err
 			}
-			c.advanceContent(block.Type, sourceIndex)
-			block.StreamingMeta = &schema.StreamingMeta{Index: c.curIndex}
+			index := c.advanceContent(block.Type, sourceIndex)
+			block.StreamingMeta = &schema.StreamingMeta{Index: index}
 			out.ContentBlocks = append(out.ContentBlocks, block)
 		}
 	}
 
 	if !multiContentHasText && len(msg.Content) > 0 {
-		c.advanceContent(schema.ContentBlockTypeAssistantGenText, -1)
+		index := c.advanceContent(schema.ContentBlockTypeAssistantGenText, -1)
 		block := schema.NewContentBlock(&schema.AssistantGenText{Text: msg.Content})
-		block.StreamingMeta = &schema.StreamingMeta{Index: c.curIndex}
+		block.StreamingMeta = &schema.StreamingMeta{Index: index}
 		out.ContentBlocks = append(out.ContentBlocks, block)
 	}
 
@@ -177,14 +174,14 @@ func (c *chunkConverter) convert(msg *schema.Message) (*schema.AgenticMessage, e
 		if tc.Index != nil {
 			toolCallIndex = *tc.Index
 		}
-		c.advanceToolCall(toolCallIndex)
+		index := c.advanceToolCall(toolCallIndex)
 		block := schema.NewContentBlock(&schema.FunctionToolCall{
 			CallID:    tc.ID,
 			Name:      tc.Function.Name,
 			Arguments: tc.Function.Arguments,
 		})
 		block.Extra = tc.Extra
-		block.StreamingMeta = &schema.StreamingMeta{Index: c.curIndex}
+		block.StreamingMeta = &schema.StreamingMeta{Index: index}
 		out.ContentBlocks = append(out.ContentBlocks, block)
 	}
 
