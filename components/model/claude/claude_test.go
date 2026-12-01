@@ -1406,3 +1406,65 @@ func Test_convSchemaMessage_ThinkingReplay(t *testing.T) {
 		assert.Nil(t, result.Content[0].OfThinking)
 	})
 }
+
+func TestSignedEmptyThinkingReplayWire(t *testing.T) {
+	requests := make(chan map[string]any, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		requests <- body
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","model":"claude-test","content":[{"type":"text","text":"done"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
+	}))
+	defer server.Close()
+
+	ctx := t.Context()
+	cm, err := NewChatModel(ctx, &Config{
+		APIKey: "test-key", Model: "claude-test", MaxTokens: 32,
+		BaseURL: &server.URL, HTTPClient: server.Client(),
+	})
+	if !assert.NoError(t, err) {
+		return
+	}
+	assistant := &schema.Message{
+		Role: schema.Assistant,
+		ToolCalls: []schema.ToolCall{{
+			ID: "toolu_1", Type: "function",
+			Function: schema.FunctionCall{Name: "lookup", Arguments: "{}"},
+		}},
+	}
+	setThinkingSignature(assistant, "sig-1")
+	msg, err := cm.Generate(ctx, []*schema.Message{
+		schema.UserMessage("lookup"),
+		assistant,
+		{Role: schema.Tool, ToolCallID: "toolu_1", Content: "result"},
+	})
+	if !assert.NoError(t, err) {
+		return
+	}
+	assert.Equal(t, "done", msg.Content)
+	select {
+	case body := <-requests:
+		messages, ok := body["messages"].([]any)
+		if !assert.True(t, ok) || !assert.Len(t, messages, 3) {
+			return
+		}
+		blocks := messages[1].(map[string]any)["content"].([]any)
+		if !assert.Len(t, blocks, 2) {
+			return
+		}
+		assert.Equal(t, map[string]any{"type": "thinking", "thinking": "", "signature": "sig-1"}, blocks[0])
+		assert.Equal(t, "tool_use", blocks[1].(map[string]any)["type"])
+		assert.Equal(t, "toolu_1", blocks[1].(map[string]any)["id"])
+		result := messages[2].(map[string]any)["content"].([]any)
+		if assert.Len(t, result, 1) {
+			assert.Equal(t, "toolu_1", result[0].(map[string]any)["tool_use_id"])
+		}
+	default:
+		t.Fatal("no request captured")
+	}
+}
