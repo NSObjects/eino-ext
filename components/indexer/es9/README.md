@@ -214,3 +214,7 @@ Each Store owns its bulk indexer. Flush HTTP requests inherit the Store context.
 ## Bulk acknowledgments
 
 A successful Store requires a successful index response (HTTP item status 200 or 201) for every input document. Missing acknowledgments or invalid success statuses return an error and no IDs, even if the bulk request itself returned HTTP 200. This check detects incomplete acknowledgments after the SDK workers finish; it does not protect against every malformed response inside the SDK (for example, excess response items).
+
+## Index setup failures
+
+Index existence and creation failures report the HTTP status without copying the server's raw response body into the returned error. This avoids reading closed bodies and exposing arbitrary server response contents. Each setup response body is closed once.
