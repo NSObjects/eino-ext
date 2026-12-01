@@ -17,6 +17,7 @@
 package agenticopenai
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/bytedance/mockey"
@@ -2202,4 +2203,62 @@ func TestPairImageGenerationToolCallItems(t *testing.T) {
 			assert.Error(t, err)
 		})
 	})
+}
+
+func TestReconstructedReasoningRequestJSON(t *testing.T) {
+	reasoning := schema.NewContentBlock(&schema.Reasoning{Signature: "opaque-content"})
+	setItemID(reasoning, "rs_1")
+	call := schema.NewContentBlock(&schema.FunctionToolCall{
+		CallID: "call_1", Name: "lookup", Arguments: "{}",
+	})
+	setItemID(call, "fc_1")
+	original := &schema.AgenticMessage{
+		Role: schema.AgenticRoleTypeAssistant,
+		ContentBlocks: []*schema.ContentBlock{reasoning, call},
+	}
+	data, err := json.Marshal(original)
+	if !assert.NoError(t, err) {
+		return
+	}
+	var restored schema.AgenticMessage
+	if !assert.NoError(t, json.Unmarshal(data, &restored)) {
+		return
+	}
+	assert.True(t, isModelGeneratedMessage(&restored))
+	assert.False(t, isSelfGeneratedMessage(&restored))
+	items, err := toAssistantRoleInputItems(&restored)
+	if !assert.NoError(t, err) || !assert.Len(t, items, 2) {
+		return
+	}
+	data, err = json.Marshal(items)
+	if !assert.NoError(t, err) {
+		return
+	}
+	var wire []map[string]any
+	if !assert.NoError(t, json.Unmarshal(data, &wire)) || !assert.Len(t, wire, 2) {
+		return
+	}
+	assert.Equal(t, "reasoning", wire[0]["type"])
+	assert.Equal(t, "rs_1", wire[0]["id"])
+	assert.Equal(t, "opaque-content", wire[0]["encrypted_content"])
+	assert.Equal(t, []any{}, wire[0]["summary"])
+	assert.Equal(t, "function_call", wire[1]["type"])
+	assert.Equal(t, "fc_1", wire[1]["id"])
+	assert.Equal(t, "call_1", wire[1]["call_id"])
+}
+
+func TestReconstructedHistoryDoesNotResumeCacheByItemID(t *testing.T) {
+	block := schema.NewContentBlock(&schema.Reasoning{Signature: "opaque"})
+	setItemID(block, "rs_1")
+	msg := setAutoCached(&schema.AgenticMessage{
+		Role: schema.AgenticRoleTypeAssistant,
+		ContentBlocks: []*schema.ContentBlock{block},
+	})
+	in := []*schema.AgenticMessage{msg, {Role: schema.AgenticRoleTypeUser}}
+	m := &ResponsesModel{enableAutoCache: true}
+	req := &responses.ResponseNewParams{}
+	out, err := m.populateCache(in, req, &options{})
+	assert.NoError(t, err)
+	assert.Len(t, out, 2)
+	assert.False(t, req.PreviousResponseID.Valid())
 }
