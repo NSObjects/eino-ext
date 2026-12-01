@@ -622,6 +622,77 @@ func TestChunkConverter(t *testing.T) {
 		assert.Equal(t, "after", msg.ContentBlocks[4].AssistantGenText.Text)
 	})
 
+	t.Run("multiple tool calls in one chunk", func(t *testing.T) {
+		conv := newChunkConverter()
+		first, err := conv.convert(&schema.Message{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{
+				{Index: intPtr(0), ID: "a", Function: schema.FunctionCall{Name: "first", Arguments: "{"}},
+				{Index: intPtr(1), ID: "b", Function: schema.FunctionCall{Name: "second", Arguments: "{"}},
+			},
+		})
+		if err != nil || len(first.ContentBlocks) != 2 {
+			t.Fatalf("first chunk: %v, %v", first, err)
+		}
+		second, err := conv.convert(&schema.Message{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{
+				{Index: intPtr(1), Function: schema.FunctionCall{Arguments: "}"}},
+				{Index: intPtr(0), Function: schema.FunctionCall{Arguments: "}"}},
+			},
+		})
+		if err != nil || len(second.ContentBlocks) != 2 {
+			t.Fatalf("second chunk: %v, %v", second, err)
+		}
+		assert.Equal(t, 0, first.ContentBlocks[0].StreamingMeta.Index)
+		assert.Equal(t, 1, first.ContentBlocks[1].StreamingMeta.Index)
+		assert.Equal(t, 1, second.ContentBlocks[0].StreamingMeta.Index)
+		assert.Equal(t, 0, second.ContentBlocks[1].StreamingMeta.Index)
+		msg, err := schema.ConcatAgenticMessages([]*schema.AgenticMessage{first, second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.ContentBlocks) != 2 {
+			t.Fatalf("expected two blocks, got %d", len(msg.ContentBlocks))
+		}
+		assert.Equal(t, "a", msg.ContentBlocks[0].FunctionToolCall.CallID)
+		assert.Equal(t, "{}", msg.ContentBlocks[0].FunctionToolCall.Arguments)
+		assert.Equal(t, "b", msg.ContentBlocks[1].FunctionToolCall.CallID)
+		assert.Equal(t, "{}", msg.ContentBlocks[1].FunctionToolCall.Arguments)
+	})
+
+	t.Run("missing index retains existing zero fallback", func(t *testing.T) {
+		conv := newChunkConverter()
+		first, err := conv.convert(&schema.Message{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{
+				{ID: "a", Function: schema.FunctionCall{Name: "first", Arguments: "{"}},
+			},
+		})
+		if err != nil || len(first.ContentBlocks) != 1 {
+			t.Fatalf("first chunk: %v, %v", first, err)
+		}
+		second, err := conv.convert(&schema.Message{
+			Role: schema.Assistant,
+			ToolCalls: []schema.ToolCall{
+				{Index: intPtr(0), Function: schema.FunctionCall{Arguments: "}"}},
+			},
+		})
+		if err != nil || len(second.ContentBlocks) != 1 {
+			t.Fatalf("second chunk: %v, %v", second, err)
+		}
+		assert.Equal(t, first.ContentBlocks[0].StreamingMeta.Index, second.ContentBlocks[0].StreamingMeta.Index)
+		msg, err := schema.ConcatAgenticMessages([]*schema.AgenticMessage{first, second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.ContentBlocks) != 1 {
+			t.Fatalf("expected one block, got %d", len(msg.ContentBlocks))
+		}
+		assert.Equal(t, "a", msg.ContentBlocks[0].FunctionToolCall.CallID)
+		assert.Equal(t, "{}", msg.ContentBlocks[0].FunctionToolCall.Arguments)
+	})
+
 	t.Run("multiContent with source index changes", func(t *testing.T) {
 		conv := newChunkConverter()
 
