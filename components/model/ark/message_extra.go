@@ -152,6 +152,16 @@ func setReasoningContent(msg *schema.Message, reasoningContent string) {
 	setMsgExtra(msg, keyOfReasoningContent, reasoningContent)
 }
 
+// GetEncryptedContent returns the opaque reasoning content from a Chat Completions
+// response. Preserve it in message history to replay it in subsequent requests.
+func GetEncryptedContent(msg *schema.Message) (string, bool) {
+	return getMsgExtraValue[string](msg, keyOfReasoningEncryptedContent)
+}
+
+func setEncryptedContent(msg *schema.Message, encryptedContent string) {
+	setMsgExtra(msg, keyOfReasoningEncryptedContent, encryptedContent)
+}
+
 // GetRawReasoningContent returns the text of each reasoning.content (CoT) entry
 // in a reasoning part, in content order. The summary is in part.Reasoning.Text.
 func GetRawReasoningContent(part *schema.MessageOutputPart) ([]string, bool) {
