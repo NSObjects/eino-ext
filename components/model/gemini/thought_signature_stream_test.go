@@ -131,3 +131,48 @@ func TestCandidateSignatureOnlyPart(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, candidate.Content.Parts, content.Parts)
 }
+
+func TestStreamCodeExecutionPartBoundaries(t *testing.T) {
+	code := &genai.ExecutableCode{Code: "print(1)", Language: genai.LanguagePython}
+	result := &genai.CodeExecutionResult{Output: "1", Outcome: genai.OutcomeOK}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, parts := range [][]*genai.Part{
+			{{Text: "before"}},
+			{{ExecutableCode: code}, {CodeExecutionResult: result}},
+			{{Text: "after"}},
+		} {
+			b, err := json.Marshal(&genai.GenerateContentResponse{
+				Candidates: []*genai.Candidate{{Content: &genai.Content{Role: "model", Parts: parts}}},
+			})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			fmt.Fprintf(w, "data: %s\n\n", b)
+		}
+	}))
+	defer server.Close()
+	ctx := context.Background()
+	client, err := genai.NewClient(ctx, &genai.ClientConfig{APIKey: "local-test", Backend: genai.BackendVertexAI, HTTPClient: server.Client(), HTTPOptions: genai.HTTPOptions{BaseURL: server.URL}})
+	require.NoError(t, err)
+	model, err := NewChatModel(ctx, &Config{Client: client, Model: "gemini-test"})
+	require.NoError(t, err)
+	stream, err := model.Stream(ctx, []*schema.Message{schema.UserMessage("run code")})
+	require.NoError(t, err)
+	defer stream.Close()
+	var chunks []*schema.Message
+	for {
+		msg, err := stream.Recv()
+		if err == io.EOF {
+			break
+		}
+		require.NoError(t, err)
+		chunks = append(chunks, msg)
+	}
+	merged, err := schema.ConcatMessages(chunks)
+	require.NoError(t, err)
+	content, err := convSchemaMessage(merged)
+	require.NoError(t, err)
+	require.Equal(t, []*genai.Part{{Text: "before"}, {ExecutableCode: code}, {CodeExecutionResult: result}, {Text: "after"}}, content.Parts)
+}

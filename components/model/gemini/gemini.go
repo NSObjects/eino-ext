@@ -314,11 +314,14 @@ func (cm *ChatModel) Stream(ctx context.Context, input []*schema.Message, opts .
 			for i := range message.AssistantGenMultiContent {
 				part := &message.AssistantGenMultiContent[i]
 				sig, _ := GetThoughtSignatureFromExtra(part.Extra)
-				if len(sig) > 0 {
+				// Code execution parts also use the text type, but must
+				// retain their own payload and boundaries during concatenation.
+				special := part.Extra[specialParteKey] != nil
+				if len(sig) > 0 || special {
 					outputPartIndex++
 				}
 				part.StreamingMeta = &schema.MessageStreamingMeta{Index: outputPartIndex}
-				if len(sig) > 0 || part.Type != schema.ChatMessagePartTypeText {
+				if len(sig) > 0 || special || part.Type != schema.ChatMessagePartTypeText {
 					outputPartIndex++
 				}
 			}
