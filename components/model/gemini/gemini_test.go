@@ -1758,3 +1758,42 @@ func TestConvCandidateLogprobs(t *testing.T) {
 	assert.Len(t, msg.ResponseMeta.LogProbs.Content, 1)
 	assert.Equal(t, "hi", msg.ResponseMeta.LogProbs.Content[0].Token)
 }
+
+func TestConvResponseToolUsage(t *testing.T) {
+	for _, tc := range []struct {
+		name                                         string
+		usage                                        *genai.GenerateContentResponseUsageMetadata
+		prompt, cached, completion, reasoning, total int
+	}{
+		{"normal", &genai.GenerateContentResponseUsageMetadata{
+			PromptTokenCount: 10, CandidatesTokenCount: 5, TotalTokenCount: 15,
+		}, 10, 0, 5, 0, 15},
+		{"tool and reasoning", &genai.GenerateContentResponseUsageMetadata{
+			PromptTokenCount: 10, ToolUsePromptTokenCount: 30,
+			CandidatesTokenCount: 5, ThoughtsTokenCount: 5, TotalTokenCount: 50,
+		}, 40, 0, 10, 5, 50},
+		{"cached and tool", &genai.GenerateContentResponseUsageMetadata{
+			PromptTokenCount: 100, CachedContentTokenCount: 80,
+			ToolUsePromptTokenCount: 30, CandidatesTokenCount: 10, TotalTokenCount: 140,
+		}, 130, 80, 10, 0, 140},
+		{"provider total preserved", &genai.GenerateContentResponseUsageMetadata{
+			PromptTokenCount: 10, ToolUsePromptTokenCount: 5, TotalTokenCount: 99,
+		}, 15, 0, 0, 0, 99},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			msg, err := convResponse(&genai.GenerateContentResponse{
+				Candidates: []*genai.Candidate{{Content: &genai.Content{Role: "model", Parts: []*genai.Part{genai.NewPartFromText("ok")}}}},
+				UsageMetadata: tc.usage,
+			})
+			if !assert.NoError(t, err) || !assert.NotNil(t, msg.ResponseMeta.Usage) {
+				return
+			}
+			u := msg.ResponseMeta.Usage
+			assert.Equal(t, tc.prompt, u.PromptTokens)
+			assert.Equal(t, tc.cached, u.PromptTokenDetails.CachedTokens)
+			assert.Equal(t, tc.completion, u.CompletionTokens)
+			assert.Equal(t, tc.reasoning, u.CompletionTokensDetails.ReasoningTokens)
+			assert.Equal(t, tc.total, u.TotalTokens)
+		})
+	}
+}

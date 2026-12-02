@@ -1238,7 +1238,9 @@ func convResponse(resp *genai.GenerateContentResponse) (*schema.Message, error) 
 			message.ResponseMeta = &schema.ResponseMeta{}
 		}
 		message.ResponseMeta.Usage = &schema.TokenUsage{
-			PromptTokens: int(resp.UsageMetadata.PromptTokenCount),
+			// Tool execution results are additional input tokens; cached tokens
+			// are already included in PromptTokenCount.
+			PromptTokens: int(resp.UsageMetadata.PromptTokenCount) + int(resp.UsageMetadata.ToolUsePromptTokenCount),
 			PromptTokenDetails: schema.PromptTokenDetails{
 				CachedTokens: int(resp.UsageMetadata.CachedContentTokenCount),
 			},
