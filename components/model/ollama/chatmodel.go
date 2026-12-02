@@ -272,6 +272,9 @@ func (cm *ChatModel) genRequest(_ context.Context, stream bool, in []*schema.Mes
 	if commonOptions.TopP != nil {
 		ollamaOptions.TopP = *commonOptions.TopP
 	}
+	if commonOptions.MaxTokens != nil {
+		ollamaOptions.NumPredict = *commonOptions.MaxTokens
+	}
 	if len(commonOptions.Stop) > 0 {
 		ollamaOptions.Stop = commonOptions.Stop
 	}
@@ -287,6 +290,11 @@ func (cm *ChatModel) genRequest(_ context.Context, stream bool, in []*schema.Mes
 	err = json.Unmarshal(optBytes, &reqOptions)
 	if err != nil {
 		return nil, nil, fmt.Errorf("error unmarshal options: %w", err)
+	}
+
+	// Preserve an explicit zero even if the SDK omits zero-valued options.
+	if commonOptions.MaxTokens != nil {
+		reqOptions["num_predict"] = float64(*commonOptions.MaxTokens)
 	}
 
 	msgs, err := toOllamaMessages(in)
@@ -327,6 +335,7 @@ func (cm *ChatModel) genRequest(_ context.Context, stream bool, in []*schema.Mes
 			Temperature: ollamaOptions.Temperature,
 			TopP:        ollamaOptions.TopP,
 			Stop:        ollamaOptions.Stop,
+			MaxTokens:   ollamaOptions.NumPredict,
 		},
 	}
 

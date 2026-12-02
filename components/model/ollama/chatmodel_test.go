@@ -654,3 +654,32 @@ func Test_toOllamaMessage(t *testing.T) {
 		})
 	})
 }
+
+func TestGenRequestMaxTokens(t *testing.T) {
+	ctx := context.Background()
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%v", stream), func(t *testing.T) {
+			cm := &ChatModel{config: &ChatModelConfig{Model: "llama3", Options: &Options{NumPredict: 100}}}
+			for _, limit := range []int{16, 0, -1, -2} {
+				req, cb, err := cm.genRequest(ctx, stream, []*schema.Message{schema.UserMessage("hi")}, model.WithMaxTokens(limit))
+				if !assert.NoError(t, err) {
+					continue
+				}
+				assert.EqualValues(t, limit, req.Options["num_predict"])
+				assert.Equal(t, limit, cb.Config.MaxTokens)
+				assert.Equal(t, 100, cm.config.Options.NumPredict)
+			}
+			req, cb, err := cm.genRequest(ctx, stream, []*schema.Message{schema.UserMessage("hi")})
+			if assert.NoError(t, err) {
+				assert.EqualValues(t, 100, req.Options["num_predict"])
+				assert.Equal(t, 100, cb.Config.MaxTokens)
+			}
+			unconfigured := &ChatModel{config: &ChatModelConfig{Model: "llama3"}}
+			req, cb, err = unconfigured.genRequest(ctx, stream, []*schema.Message{schema.UserMessage("hi")}, model.WithMaxTokens(16), model.WithMaxTokens(32))
+			if assert.NoError(t, err) {
+				assert.EqualValues(t, 32, req.Options["num_predict"])
+				assert.Equal(t, 32, cb.Config.MaxTokens)
+			}
+		})
+	}
+}
