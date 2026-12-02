@@ -192,9 +192,8 @@ var chunkSizeCorpora = map[string]string{
 		"jugs and how vexingly quick daft zebras jump in the five boxing wizards tournament",
 }
 
-// TestChunkSizeIsRespected asserts the invariant that gives ChunkSize its
-// meaning: no emitted chunk may measure longer than the configured limit under
-// the configured LenFunc.
+// TestChunkSizeIsRespected checks default fallback for representative corpora
+// whose individual runes fit the configured byte limit.
 func TestChunkSizeIsRespected(t *testing.T) {
 	ctx := context.Background()
 
@@ -280,5 +279,50 @@ func TestNewSplitterRejectsNilConfig(t *testing.T) {
 	s, err := NewSplitter(context.Background(), nil)
 	if err == nil || s != nil {
 		t.Fatalf("NewSplitter(nil) = %v, %v; want nil splitter and error", s, err)
+	}
+}
+
+func TestFallbackPreservesIndivisibleRune(t *testing.T) {
+	ctx := context.Background()
+	s, err := NewSplitter(ctx, &Config{ChunkSize: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs, err := s.Transform(ctx, []*schema.Document{{Content: "中🙂"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got strings.Builder
+	for _, d := range docs {
+		got.WriteString(d.Content)
+	}
+	if len(docs) != 2 || got.String() != "中🙂" {
+		t.Fatalf("expected intact runes, got %v", docs)
+	}
+}
+
+func TestFallbackWithRuneLength(t *testing.T) {
+	ctx := context.Background()
+	text := "中文🙂字符测试"
+	s, err := NewSplitter(ctx, &Config{
+		ChunkSize: 2,
+		LenFunc: func(s string) int { return len([]rune(s)) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs, err := s.Transform(ctx, []*schema.Document{{Content: text}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got strings.Builder
+	for _, d := range docs {
+		if n := len([]rune(d.Content)); n > 2 {
+			t.Fatalf("chunk has %d runes: %q", n, d.Content)
+		}
+		got.WriteString(d.Content)
+	}
+	if got.String() != text {
+		t.Fatalf("got %q, want %q", got.String(), text)
 	}
 }

@@ -10,6 +10,9 @@ under `ChunkSize` — without it, text containing no separator at all (often the
 whose punctuation is absent from the default set) is emitted as a single chunk however far over
 `ChunkSize` it is. Keep a trailing `""` if you override `Separators` and want that fallback.
 
+
+`ChunkSize` is a target, not an unconditional hard limit. The default `LenFunc` counts bytes; an individual UTF-8 rune can exceed a very small limit and is kept intact. Custom separators without the empty fallback can also leave oversized chunks. Use a rune-counting `LenFunc` if character counts are intended. Existing whitespace trimming and overlap behavior are unchanged.
+
 ## Usage
 
 example at: [examples/main.go](examples/main.go)
