@@ -44,3 +44,46 @@ func TestLoader_Load(t *testing.T) {
 		assert.Equal(t, map[string]any{"test": "test"}, docs[1].MetaData)
 	})
 }
+
+// Font resource names are only unique within a page: a document may bind /F0 to
+// one font on page 1 and to another font on page 2. Fonts must therefore not be
+// cached across pages, otherwise later pages are decoded with the wrong cmap.
+// testdata/per_page_fonts.pdf has two pages, both drawing code <0121> with /F0.
+// Page 1 maps it to U+7501 (甁), page 2 maps it to U+4E01 (丁).
+func TestParser_PerPageFonts(t *testing.T) {
+	ctx := context.Background()
+
+	f, err := os.Open("./testdata/per_page_fonts.pdf")
+	if !assert.NoError(t, err) {
+		return
+	}
+	defer f.Close()
+
+	p, err := NewPDFParser(ctx, nil)
+	assert.NoError(t, err)
+
+	docs, err := p.Parse(ctx, f, WithToPages(true))
+	assert.NoError(t, err)
+	if assert.Equal(t, 2, len(docs)) {
+		assert.Contains(t, docs[0].Content, "甁")
+		assert.Contains(t, docs[1].Content, "丁")
+	}
+}
+
+func TestParser_PerPageFontsCombined(t *testing.T) {
+	ctx := context.Background()
+	f, err := os.Open("./testdata/per_page_fonts.pdf")
+	if !assert.NoError(t, err) {
+		return
+	}
+	defer f.Close()
+	p, err := NewPDFParser(ctx, nil)
+	if !assert.NoError(t, err) {
+		return
+	}
+	docs, err := p.Parse(ctx, f, WithToPages(false))
+	if assert.NoError(t, err) && assert.Len(t, docs, 1) {
+		assert.Contains(t, docs[0].Content, "甁")
+		assert.Contains(t, docs[0].Content, "丁")
+	}
+}
