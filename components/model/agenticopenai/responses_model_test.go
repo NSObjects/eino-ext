@@ -18,8 +18,13 @@ package agenticopenai
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/bytedance/mockey"
 	"github.com/cloudwego/eino/components/model"
@@ -308,3 +313,60 @@ func TestPopulateToolsWithDeferredTools(t *testing.T) {
 }
 
 func (d *modelTestMockDecoder) Err() error { return nil }
+
+func TestReconstructedHistoryHTTPReplay(t *testing.T) {
+	requests := make(chan map[string]any, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		select {
+		case requests <- body:
+		default:
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"resp_test","object":"response","status":"completed","model":"test","output":[{"id":"msg_test","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"done","annotations":[]}]}]}`)
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	m, err := NewResponsesModel(ctx, &ResponsesConfig{
+		APIKey: "test", Model: "test", BaseURL: server.URL, HTTPClient: server.Client(),
+	})
+	if !assert.NoError(t, err) {
+		return
+	}
+	reasoning := schema.NewContentBlock(&schema.Reasoning{Signature: "opaque"})
+	setItemID(reasoning, "rs_1")
+	call := schema.NewContentBlock(&schema.FunctionToolCall{CallID: "call_1", Name: "lookup", Arguments: "{}"})
+	setItemID(call, "fc_1")
+	input := []*schema.AgenticMessage{
+		{Role: schema.AgenticRoleTypeUser, ContentBlocks: []*schema.ContentBlock{schema.NewContentBlock(&schema.UserInputText{Text: "lookup"})}},
+		{Role: schema.AgenticRoleTypeAssistant, ContentBlocks: []*schema.ContentBlock{reasoning, call}},
+	}
+	_, err = m.Generate(ctx, input)
+	if !assert.NoError(t, err) {
+		return
+	}
+	select {
+	case body := <-requests:
+		items, ok := body["input"].([]any)
+		if !assert.True(t, ok) || !assert.Len(t, items, 3) {
+			return
+		}
+		rs := items[1].(map[string]any)
+		fc := items[2].(map[string]any)
+		assert.Equal(t, "reasoning", rs["type"])
+		assert.Equal(t, "rs_1", rs["id"])
+		assert.Equal(t, "opaque", rs["encrypted_content"])
+		assert.Equal(t, []any{}, rs["summary"])
+		assert.Equal(t, "function_call", fc["type"])
+		assert.Equal(t, "fc_1", fc["id"])
+		assert.Equal(t, "call_1", fc["call_id"])
+	default:
+		t.Fatal("no request captured")
+	}
+}
