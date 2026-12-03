@@ -18,7 +18,10 @@ package openai
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/cloudwego/eino-ext/libs/acl/openai"
@@ -27,6 +30,8 @@ import (
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
+
+const defaultChatCompletionsPath = "/chat/completions"
 
 var _ model.ToolCallingChatModel = (*ChatModel)(nil)
 var _ model.ChatModel = (*ChatModel)(nil)
@@ -117,6 +122,11 @@ type ChatModelConfig struct {
 	// Required for Azure
 	APIVersion string `json:"api_version"`
 
+	// Path sets the custom URL path suffix for chat completion requests, replacing the default "/chat/completions" suffix.
+	// Useful when accessing OpenAI-compatible gateways or wrapped endpoints that use a non-standard path.
+	// Optional. Default: "/chat/completions"
+	Path string `json:"path,omitempty"`
+
 	// The following fields correspond to OpenAI's chat completion API parameters
 	// Ref: https://platform.openai.com/docs/api-reference/chat/create
 
@@ -206,6 +216,28 @@ func NewChatModel(ctx context.Context, config *ChatModelConfig) (*ChatModel, err
 			httpClient = &http.Client{Timeout: config.Timeout}
 		}
 
+		if config.Path != "" {
+			rt, err := newPathRewriteTransport(httpClient.Transport, config.Path)
+			if err != nil {
+				return nil, err
+			}
+			copiedClient := *httpClient
+			copiedClient.Transport = rt
+			// Redirects must follow the server-provided URL without rewriting it.
+			originalCheckRedirect := httpClient.CheckRedirect
+			copiedClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+				*req = *req.WithContext(context.WithValue(req.Context(), pathRedirectKey{}, true))
+				if originalCheckRedirect != nil {
+					return originalCheckRedirect(req, via)
+				}
+				if len(via) >= 10 {
+					return fmt.Errorf("stopped after 10 redirects")
+				}
+				return nil
+			}
+			httpClient = &copiedClient
+		}
+
 		nConf = &openai.Config{
 			ByAzure:              config.ByAzure,
 			BaseURL:              config.BaseURL,
@@ -290,4 +322,129 @@ func (cm *ChatModel) GetType() string {
 
 func (cm *ChatModel) IsCallbacksEnabled() bool {
 	return cm.cli.IsCallbacksEnabled()
+}
+
+type pathRedirectKey struct{}
+
+type pathRewriteTransport struct {
+	base        http.RoundTripper
+	path        string
+	rawPath     string
+	escapedPath string
+	rawQuery    string
+	query       url.Values
+}
+
+func newPathRewriteTransport(base http.RoundTripper, customPath string) (*pathRewriteTransport, error) {
+	parsed, err := url.Parse(customPath)
+	if err != nil {
+		return nil, fmt.Errorf("invalid path %q: %w", customPath, err)
+	}
+	if parsed.Scheme != "" || parsed.Host != "" || parsed.User != nil || parsed.Opaque != "" || strings.Contains(customPath, "#") || strings.HasPrefix(customPath, "//") {
+		return nil, fmt.Errorf("invalid path %q: must be a relative path without scheme, host or fragment", customPath)
+	}
+
+	p := parsed.Path
+	rawPath := parsed.RawPath
+	if p == "" {
+		p = defaultChatCompletionsPath
+		rawPath = ""
+	} else if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+		if rawPath != "" && !strings.HasPrefix(rawPath, "/") {
+			rawPath = "/" + rawPath
+		}
+	}
+
+	escapedPath := (&url.URL{Path: p, RawPath: rawPath}).EscapedPath()
+
+	var query url.Values
+	if parsed.RawQuery != "" {
+		query, err = url.ParseQuery(parsed.RawQuery)
+		if err != nil {
+			return nil, fmt.Errorf("invalid query in path %q: %w", customPath, err)
+		}
+	}
+
+	if base == nil {
+		base = http.DefaultTransport
+	}
+
+	return &pathRewriteTransport{
+		base:        base,
+		path:        p,
+		rawPath:     rawPath,
+		escapedPath: escapedPath,
+		rawQuery:    parsed.RawQuery,
+		query:       query,
+	}, nil
+}
+
+// CloseIdleConnections forwards the optional http.Client transport lifecycle hook.
+func (t *pathRewriteTransport) CloseIdleConnections() {
+	if closer, ok := t.base.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
+}
+
+func (t *pathRewriteTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Context().Value(pathRedirectKey{}) != nil || req.URL == nil || req.Method != http.MethodPost || !strings.HasSuffix(req.URL.Path, defaultChatCompletionsPath) {
+		return t.base.RoundTrip(req)
+	}
+
+	clonedReq := req.Clone(req.Context())
+	u := clonedReq.URL
+
+	prefix := strings.TrimSuffix(u.Path, defaultChatCompletionsPath)
+	// EscapedPath is guaranteed to decode to Path. Walk decoded bytes to
+	// locate the suffix boundary even when the suffix itself is escaped.
+	escaped := u.EscapedPath()
+	offset := 0
+	for i := 0; i < len(prefix); i++ {
+		if escaped[offset] == '%' {
+			offset += 3
+		} else {
+			offset++
+		}
+	}
+	u.Path = prefix + t.path
+	u.RawPath = escaped[:offset] + t.escapedPath
+	if u.RawPath == (&url.URL{Path: u.Path}).EscapedPath() {
+		u.RawPath = ""
+	}
+
+	if t.rawQuery != "" {
+		if u.RawQuery == "" {
+			u.RawQuery = t.rawQuery
+		} else {
+			q := u.Query()
+			for k, vals := range t.query {
+				if _, exists := q[k]; !exists {
+					q[k] = append([]string(nil), vals...)
+				}
+			}
+			u.RawQuery = q.Encode()
+		}
+	}
+
+	resp, err := t.base.RoundTrip(clonedReq)
+	if err != nil || resp == nil {
+		return resp, err
+	}
+	// net/http resolves Location against the original client request, not
+	// the rewritten transport request. Resolve relative redirects here first.
+	switch resp.StatusCode {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
+		http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		if location := resp.Header.Get("Location"); location != "" {
+			if target, parseErr := u.Parse(location); parseErr == nil {
+				// Do not modify the wrapped transport's response headers.
+				copied := *resp
+				copied.Header = resp.Header.Clone()
+				copied.Header.Set("Location", target.String())
+				resp = &copied
+			}
+		}
+	}
+	return resp, nil
 }
