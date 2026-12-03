@@ -17,10 +17,20 @@
 package agenticclaude
 
 import (
+	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
 )
 
 func init() {
+	schema.RegisterName[responseExtraField]("_eino_ext_agenticclaude_response_extra_field")
+	compose.RegisterStreamChunkConcatFunc(concatResponseExtraFields)
 	schema.RegisterName[*ServerToolCallArguments]("_eino_ext_claude_server_tool_call_arguments")
 	schema.RegisterName[*ServerToolResult]("_eino_ext_claude_server_tool_result")
+}
+
+func concatResponseExtraFields(values []responseExtraField) (responseExtraField, error) {
+	if len(values) == 0 {
+		return "", nil
+	}
+	return values[len(values)-1], nil
 }
