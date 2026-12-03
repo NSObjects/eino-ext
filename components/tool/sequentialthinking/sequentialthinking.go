@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/components/tool/utils"
@@ -115,6 +116,7 @@ type ThoughtResult struct {
 // thinkingServer maintains the state of the sequential thinking process.
 // It stores the history of thoughts and manages branches.
 type thinkingServer struct {
+	mu             sync.Mutex
 	thoughtHistory []*ThoughtRequest
 	branches       map[string][]*ThoughtRequest
 }
@@ -207,13 +209,16 @@ func (t *thinkingServer) processThought(_ context.Context, td *ThoughtRequest) (
 		validated.TotalThoughts = validated.ThoughtNumber
 	}
 
+	thought := t.formatThought(validated)
+
+	// Commit the thought and capture a consistent history/branch snapshot.
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	t.thoughtHistory = append(t.thoughtHistory, validated)
 
 	if validated.BranchID != "" {
 		t.branches[validated.BranchID] = append(t.branches[validated.BranchID], validated)
 	}
-
-	thought := t.formatThought(validated)
 
 	return &ThoughtResult{
 		Content:              thought,
