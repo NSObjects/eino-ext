@@ -16,7 +16,12 @@
 
 package agenticclaude
 
-import "github.com/cloudwego/eino/schema"
+import (
+	"strings"
+
+	"github.com/anthropics/anthropic-sdk-go/packages/respjson"
+	"github.com/cloudwego/eino/schema"
+)
 
 // GetCacheCreationInputTokens returns the Anthropic cache_creation_input_tokens
 // count from the message. This is the number of input tokens written into a new
@@ -36,4 +41,54 @@ func GetCacheCreationInputTokens(msg *schema.AgenticMessage) (int, bool) {
 	}
 	v, ok := msg.Extra[keyOfCacheCreationInputTokens].(int)
 	return v, ok
+}
+
+// Keep provider keys separate from framework and caller metadata.
+const responseExtraPrefix = "agenticclaude-response-extra:"
+
+type responseExtraField string
+
+// GetResponseExtraFields returns selected unknown response fields as raw JSON.
+func GetResponseExtraFields(msg *schema.AgenticMessage) map[string]string {
+	if msg == nil {
+		return nil
+	}
+	var fields map[string]string
+	for key, value := range msg.Extra {
+		if !strings.HasPrefix(key, responseExtraPrefix) {
+			continue
+		}
+		var raw string
+		switch v := value.(type) {
+		case responseExtraField:
+			raw = string(v)
+		case string:
+			raw = v
+		default:
+			continue
+		}
+		if fields == nil {
+			fields = make(map[string]string)
+		}
+		fields[strings.TrimPrefix(key, responseExtraPrefix)] = raw
+	}
+	return fields
+}
+
+func extractResponseExtraFields(msg *schema.AgenticMessage, fields map[string]respjson.Field, keys map[string]struct{}) *schema.AgenticMessage {
+	if msg == nil || keys == nil {
+		return msg
+	}
+	for key, field := range fields {
+		if _, ok := keys[key]; len(keys) > 0 && !ok {
+			continue
+		}
+		if raw := field.Raw(); raw != "" {
+			if msg.Extra == nil {
+				msg.Extra = make(map[string]any)
+			}
+			msg.Extra[responseExtraPrefix+key] = responseExtraField(raw)
+		}
+	}
+	return msg
 }
