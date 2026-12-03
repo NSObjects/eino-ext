@@ -659,3 +659,47 @@ func TestCustomPathEncodedSuffix(t *testing.T) {
 		})
 	}
 }
+
+func TestCustomPathRelativeRedirect(t *testing.T) {
+	for _, tc := range []struct {
+		location, wantPath, wantQuery string
+	}{
+		{"next/chat/completions", "/v1/gateway/next/chat/completions", ""},
+		{"../next", "/v1/next", ""},
+		{"?retry=1", "/v1/gateway/invoke", "retry=1"},
+	} {
+		t.Run(tc.location, func(t *testing.T) {
+			requests := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				if requests == 1 {
+					if r.URL.Path != "/v1/gateway/invoke" {
+						t.Errorf("initial path = %q", r.URL.Path)
+					}
+					w.Header().Set("Location", tc.location)
+					w.WriteHeader(http.StatusTemporaryRedirect)
+					return
+				}
+				if r.URL.Path != tc.wantPath || r.URL.RawQuery != tc.wantQuery || r.Method != http.MethodPost {
+					t.Errorf("redirect = %s %s?%s", r.Method, r.URL.Path, r.URL.RawQuery)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprint(w, `{"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
+			}))
+			defer srv.Close()
+			cm, err := NewChatModel(context.Background(), &ChatModelConfig{
+				APIKey: "test", Model: "test", BaseURL: srv.URL + "/v1", Path: "/gateway/invoke",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg, err := cm.Generate(context.Background(), []*schema.Message{schema.UserMessage("hi")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if msg.Content != "ok" {
+				t.Fatalf("unexpected content %q", msg.Content)
+			}
+		})
+	}
+}

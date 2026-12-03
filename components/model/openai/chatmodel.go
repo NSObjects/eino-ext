@@ -427,5 +427,24 @@ func (t *pathRewriteTransport) RoundTrip(req *http.Request) (*http.Response, err
 		}
 	}
 
-	return t.base.RoundTrip(clonedReq)
+	resp, err := t.base.RoundTrip(clonedReq)
+	if err != nil || resp == nil {
+		return resp, err
+	}
+	// net/http resolves Location against the original client request, not
+	// the rewritten transport request. Resolve relative redirects here first.
+	switch resp.StatusCode {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
+		http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		if location := resp.Header.Get("Location"); location != "" {
+			if target, parseErr := u.Parse(location); parseErr == nil {
+				// Do not modify the wrapped transport's response headers.
+				copied := *resp
+				copied.Header = resp.Header.Clone()
+				copied.Header.Set("Location", target.String())
+				resp = &copied
+			}
+		}
+	}
+	return resp, nil
 }
