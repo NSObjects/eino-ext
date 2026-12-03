@@ -1373,6 +1373,16 @@ func toEinoTokenUsage(usage *openai.Usage) *schema.TokenUsage {
 		promptTokenDetails.CachedTokens = usage.PromptTokensDetails.CachedTokens
 		promptTokenDetails.CacheWriteTokens = usage.PromptTokensDetails.CacheWriteTokens
 	}
+	// DeepSeek-compatible endpoints may report cache hits in a top-level
+	// usage extension instead of prompt_tokens_details.cached_tokens.
+	if promptTokenDetails.CachedTokens == 0 {
+		if raw, ok := usage.ExtraFields["prompt_cache_hit_tokens"]; ok {
+			var cachedTokens int
+			if err := json.Unmarshal(raw, &cachedTokens); err == nil && cachedTokens > 0 {
+				promptTokenDetails.CachedTokens = cachedTokens
+			}
+		}
+	}
 	completionTokensDetails := schema.CompletionTokensDetails{}
 	if usage.CompletionTokensDetails != nil {
 		completionTokensDetails.ReasoningTokens = usage.CompletionTokensDetails.ReasoningTokens
