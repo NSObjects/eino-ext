@@ -28,6 +28,7 @@ import (
 	"github.com/openai/openai-go/v3/packages/param"
 	"github.com/openai/openai-go/v3/responses"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestToSystemRoleInputItems(t *testing.T) {
@@ -582,6 +583,29 @@ func TestAssistantGenTextToInputItem(t *testing.T) {
 		mockey.PatchConvey("nil_content", func() {
 			_, err := assistantGenTextToInputItem(&schema.ContentBlock{Type: schema.ContentBlockTypeAssistantGenText})
 			assert.Error(t, err)
+		})
+
+		mockey.PatchConvey("synthetic_text_without_item_id_or_status", func() {
+			block := schema.NewContentBlock(&schema.AssistantGenText{Text: "OK."})
+
+			item, err := assistantGenTextToInputItem(block)
+			assert.NoError(t, err)
+			assert.Nil(t, item.OfOutputMessage)
+			if assert.NotNil(t, item.OfMessage) {
+				assert.Equal(t, responses.EasyInputMessageRoleAssistant, item.OfMessage.Role)
+				assert.True(t, item.OfMessage.Content.OfString.Valid())
+				assert.Equal(t, "OK.", item.OfMessage.Content.OfString.Value)
+			}
+		})
+
+		mockey.PatchConvey("item_id_only", func() {
+			block := schema.NewContentBlock(&schema.AssistantGenText{Text: "t"})
+			setItemID(block, "msg1")
+
+			item, err := assistantGenTextToInputItem(block)
+			assert.NoError(t, err)
+			assert.NotNil(t, item.OfOutputMessage)
+			assert.Equal(t, "msg1", item.OfOutputMessage.ID)
 		})
 
 		mockey.PatchConvey("with_annotations", func() {
@@ -2261,4 +2285,24 @@ func TestReconstructedHistoryDoesNotResumeCacheByItemID(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Len(t, out, 2)
 	assert.False(t, req.PreviousResponseID.Valid())
+}
+
+func TestSyntheticAssistantHistoryWireFormat(t *testing.T) {
+	msg := &schema.AgenticMessage{
+		Role: schema.AgenticRoleTypeAssistant,
+		ContentBlocks: []*schema.ContentBlock{
+			schema.NewContentBlock(&schema.AssistantGenText{Text: "Example answer"}),
+		},
+	}
+	items, err := toAssistantRoleInputItems(msg)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	raw, err := json.Marshal(items[0])
+	require.NoError(t, err)
+	var wire map[string]any
+	require.NoError(t, json.Unmarshal(raw, &wire))
+	assert.Equal(t, "assistant", wire["role"])
+	assert.Equal(t, "Example answer", wire["content"])
+	assert.NotContains(t, wire, "id")
+	assert.NotContains(t, wire, "status")
 }
