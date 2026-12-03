@@ -326,3 +326,42 @@ func TestFallbackWithRuneLength(t *testing.T) {
 		t.Fatalf("got %q, want %q", got.String(), text)
 	}
 }
+
+func TestOverlapIncludesJoinSeparator(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		text      string
+		separator string
+		size      int
+		overlap   int
+		want      []string
+	}{
+		{"single retained split", "aa|bb|ccc", "|", 5, 2, []string{"aa|bb", "ccc"}},
+		{"exact fit", "aa|bb|cc", "|", 5, 2, []string{"aa|bb", "bb|cc"}},
+		{"multi-byte separator", "a::b::ccc", "::", 4, 1, []string{"a::b", "ccc"}},
+		{"empty retained split", "aaa||||bbbb", "||", 5, 2, []string{"aaa||", "bbbb"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := NewSplitter(context.Background(), &Config{
+				ChunkSize: tc.size, OverlapSize: tc.overlap, Separators: []string{tc.separator},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			docs, err := s.Transform(context.Background(), []*schema.Document{{Content: tc.text}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, doc := range docs {
+				got = append(got, doc.Content)
+				if len(doc.Content) > tc.size {
+					t.Errorf("oversized chunk %q", doc.Content)
+				}
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("chunks = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
