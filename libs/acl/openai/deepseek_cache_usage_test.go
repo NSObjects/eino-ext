@@ -92,7 +92,7 @@ func TestDeepSeekCacheUsageHTTP(t *testing.T) {
 	require.NoError(t, err)
 	stream, err := client.Stream(ctx, input)
 	require.NoError(t, err)
-	defer stream.Close()
+	// ConcatMessageStream owns and closes the reader.
 	joined, err := schema.ConcatMessageStream(stream)
 	require.NoError(t, err)
 	for _, result := range []*schema.Message{msg, joined} {
