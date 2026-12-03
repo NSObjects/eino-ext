@@ -313,7 +313,11 @@ func (ac *AgenticClient) convertAgenticToolChoiceOpts(opts []model.Option) []mod
 
 	tc, allowedNames := agenticToolChoiceToToolChoice(options.AgenticToolChoice)
 	if tc != nil {
-		opts = append(opts, model.WithToolChoice(*tc, allowedNames...))
+		// The variadic options may share a caller-owned backing array.
+		// Allocate only when a derived tool choice is appended.
+		isolated := make([]model.Option, len(opts), len(opts)+1)
+		copy(isolated, opts)
+		opts = append(isolated, model.WithToolChoice(*tc, allowedNames...))
 	}
 	return opts
 }
