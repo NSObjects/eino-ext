@@ -395,14 +395,23 @@ func (t *pathRewriteTransport) RoundTrip(req *http.Request) (*http.Response, err
 	clonedReq := req.Clone(req.Context())
 	u := clonedReq.URL
 
-	newPath := strings.TrimSuffix(u.Path, defaultChatCompletionsPath) + t.path
-	if strings.HasSuffix(u.EscapedPath(), defaultChatCompletionsPath) && (u.RawPath != "" || t.rawPath != "") {
-		baseEscaped := strings.TrimSuffix(u.EscapedPath(), defaultChatCompletionsPath)
-		u.RawPath = baseEscaped + t.escapedPath
-	} else {
+	prefix := strings.TrimSuffix(u.Path, defaultChatCompletionsPath)
+	// EscapedPath is guaranteed to decode to Path. Walk decoded bytes to
+	// locate the suffix boundary even when the suffix itself is escaped.
+	escaped := u.EscapedPath()
+	offset := 0
+	for i := 0; i < len(prefix); i++ {
+		if escaped[offset] == '%' {
+			offset += 3
+		} else {
+			offset++
+		}
+	}
+	u.Path = prefix + t.path
+	u.RawPath = escaped[:offset] + t.escapedPath
+	if u.RawPath == (&url.URL{Path: u.Path}).EscapedPath() {
 		u.RawPath = ""
 	}
-	u.Path = newPath
 
 	if t.rawQuery != "" {
 		if u.RawQuery == "" {

@@ -622,3 +622,40 @@ func TestCustomPathRedirectNotRewritten(t *testing.T) {
 		t.Fatalf("unexpected content %q", msg.Content)
 	}
 }
+
+func TestCustomPathEncodedSuffix(t *testing.T) {
+	for _, tc := range []struct {
+		source, custom, want string
+	}{
+		{"/a%2Fb/%63hat/completions", "/custom%2Fpath", "/a%2Fb/custom%2Fpath"},
+		{"/a%2fb/chat%2Fcompletions", "/custom", "/a%2fb/custom"},
+		{"/%E4%B8%AD/chat/completion%73", "/%E6%96%B0", "/%E4%B8%AD/%E6%96%B0"},
+		{"/v1/chat/completions", "/custom", "/v1/custom"},
+		{"/chat/completions", "custom%2Fpath", "/custom%2Fpath"},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodPost, "https://example.test"+tc.source, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			original := req.URL.String()
+			rt, err := newPathRewriteTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if got := r.URL.EscapedPath(); got != tc.want {
+					t.Errorf("escaped path = %q, want %q", got, tc.want)
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(""))}, nil
+			}), tc.custom)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := rt.RoundTrip(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if req.URL.String() != original {
+				t.Fatal("source request was modified")
+			}
+		})
+	}
+}
