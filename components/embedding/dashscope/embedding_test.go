@@ -31,7 +31,7 @@ import (
 
 func TestEmbedding(t *testing.T) {
 	expectedRequest := openai.EmbeddingRequest{
-		Input:          []string{"input"},
+		Input:          []string{"input", "second input"},
 		Model:          "mock_model",
 		EncodingFormat: openai.EmbeddingEncodingFormatFloat,
 		Dimensions:     1024,
@@ -44,6 +44,7 @@ func TestEmbedding(t *testing.T) {
 			},
 			{
 				Embedding: []float32{0.3, 0.4},
+				Index:     1,
 			},
 		},
 		Model: "embedding",
@@ -89,12 +90,18 @@ func TestEmbedding(t *testing.T) {
 			})
 
 		ctx = callbacks.InitCallbacks(ctx, &callbacks.RunInfo{}, handler.Build())
-		result, err := emb.EmbedStrings(ctx, []string{"input"})
+		result, err := emb.EmbedStrings(ctx, []string{"input", "second input"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		expectedResult := [][]float64{{0.1, 0.2}, {0.3, 0.4}}
+		if len(result) != len(expectedResult) {
+			t.Fatalf("result count = %d, want %d", len(result), len(expectedResult))
+		}
 		for i := range result {
+			if len(result[i]) != len(expectedResult[i]) {
+				t.Fatalf("vector %d dimension = %d, want %d", i, len(result[i]), len(expectedResult[i]))
+			}
 			for j := range result[i] {
 				if math.Abs(result[i][j]-expectedResult[i][j]) > 1e-7 {
 					t.Fatal("result is unexpected")

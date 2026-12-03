@@ -18,6 +18,7 @@ package openai
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
 	"github.com/meguminnnnnnnnn/go-openai"
@@ -153,8 +154,32 @@ func (e *EmbeddingClient) EmbedStrings(ctx context.Context, texts []string, opts
 		return nil, err
 	}
 
+	if len(resp.Data) != len(texts) {
+		return nil, fmt.Errorf("embedding response count mismatch: got %d, want %d", len(resp.Data), len(texts))
+	}
+	// The SDK represents omitted indices as zero. Preserve response order
+	// for compatible endpoints that return only zero indices.
+	allZero := true
+	for _, d := range resp.Data {
+		if d.Index != 0 {
+			allZero = false
+			break
+		}
+	}
+
 	embeddings = make([][]float64, len(resp.Data))
+	seen := make([]bool, len(resp.Data))
 	for i, d := range resp.Data {
+		if !allZero {
+			i = d.Index
+			if i < 0 || i >= len(embeddings) {
+				return nil, fmt.Errorf("embedding response index out of range: %d", i)
+			}
+			if seen[i] {
+				return nil, fmt.Errorf("duplicate embedding response index: %d", i)
+			}
+			seen[i] = true
+		}
 		res := make([]float64, len(d.Embedding))
 		for j, emb := range d.Embedding {
 			res[j] = float64(emb)
