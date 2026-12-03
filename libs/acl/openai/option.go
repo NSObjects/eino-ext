@@ -56,6 +56,7 @@ type ResponseAgenticMessageModifier func(ctx context.Context, msg *schema.Agenti
 type ResponseChunkAgenticMessageModifier func(ctx context.Context, msg *schema.AgenticMessage) (*schema.AgenticMessage, error)
 
 type openaiOptions struct {
+	ToolStrictMode                      map[string]bool
 	ExtraFields                         map[string]any
 	ReasoningEffort                     ReasoningEffortLevel
 	ExtraHeader                         map[string]string
@@ -66,6 +67,20 @@ type openaiOptions struct {
 	ResponseAgenticMessageModifier      ResponseAgenticMessageModifier
 	ResponseChunkAgenticMessageModifier ResponseChunkAgenticMessageModifier
 	MaxCompletionTokens                 *int
+}
+
+// WithToolStrictMode enables strict argument generation for named function tools
+// in this request. Unspecified tools and false values use the API default;
+// the Chat Completions SDK omits false on the wire. The caller must supply
+// schemas compatible with strict mode.
+func WithToolStrictMode(toolStrictMode map[string]bool) model.Option {
+	snapshot := make(map[string]bool, len(toolStrictMode))
+	for name, strict := range toolStrictMode {
+		snapshot[name] = strict
+	}
+	return model.WrapImplSpecificOptFn(func(o *openaiOptions) {
+		o.ToolStrictMode = snapshot
+	})
 }
 
 // WithExtraFields replaces the extra fields configured for the request.

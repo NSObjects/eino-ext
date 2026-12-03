@@ -685,6 +685,7 @@ func (c *Client) genRequest(ctx context.Context, in []*schema.Message, opts ...m
 					Name:        t.Function.Name,
 					Description: t.Function.Description,
 					Parameters:  t.Function.Parameters,
+					Strict:      specOptions.ToolStrictMode[t.Function.Name],
 				},
 			}
 		}
