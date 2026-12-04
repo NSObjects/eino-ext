@@ -246,3 +246,7 @@ result, ok := msg.ContentBlocks[i].ServerToolResult.Content.(*agenticgemini.Serv
 
 - [Eino 文档](https://github.com/cloudwego/eino)
 - [Gemini API 文档](https://ai.google.dev/api/generate-content?hl=zh-cn#v1beta.GenerateContentResponse)
+
+## 多模态函数工具结果
+
+函数工具结果支持多段文本（按顺序拼接）及图片、音频、视频、文件内容块。媒体通过原生 FunctionResponse Parts 传递，并保留 Call ID。媒体需要 MIMEType 与 Base64Data，兼容后端（如 Vertex AI）可使用 URL/FileID。Gemini API 不支持 FunctionResponse 中的 URI FileData；实际媒体支持取决于模型和端点。本组件不会主动下载文件。

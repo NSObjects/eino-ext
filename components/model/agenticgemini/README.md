@@ -250,3 +250,7 @@ result, ok := msg.ContentBlocks[i].ServerToolResult.Content.(*agenticgemini.Serv
 
 - [Eino Documentation](https://github.com/cloudwego/eino)
 - [Gemini API Documentation](https://ai.google.dev/api/generate-content?hl=zh-cn#v1beta.GenerateContentResponse)
+
+## Multimodal function tool results
+
+Function tool results accept multiple text blocks (concatenated in order) and image, audio, video or file blocks. Media is encoded as native FunctionResponse parts, retaining the call ID. Set MIMEType and Base64Data, or URL/FileID for compatible backends such as Vertex AI. Gemini API does not support URI-based FunctionResponse FileData. Actual media support depends on the model and endpoint. No files are downloaded by this component.
