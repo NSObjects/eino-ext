@@ -437,7 +437,7 @@ func Test_defaultDataParser_ParseChatModelStreamOutput_MessageMetaTokenUsage(t *
 		convey.So(result[tracespec.Tokens], convey.ShouldEqual, 6901)
 	})
 
-	mockey.PatchConvey("测试 ChatModel 流式输出不读取 CallbackOutput.TokenUsage", t, func() {
+	mockey.PatchConvey("测试 ChatModel 流式输出回退到 CallbackOutput.TokenUsage", t, func() {
 		outsr, outsw := schema.Pipe[callbacks.CallbackOutput](3)
 		outsw.Send(&model.CallbackOutput{
 			Message: &schema.Message{Role: schema.Assistant, Content: "assistant"},
@@ -464,11 +464,11 @@ func Test_defaultDataParser_ParseChatModelStreamOutput_MessageMetaTokenUsage(t *
 		d := defaultDataParser{}
 		result := d.ParseChatModelStreamOutput(context.Background(), outsr)
 
-		convey.So(result, convey.ShouldNotContainKey, tracespec.InputTokens)
-		convey.So(result, convey.ShouldNotContainKey, tracespec.InputCachedTokens)
-		convey.So(result, convey.ShouldNotContainKey, tracespec.OutputTokens)
-		convey.So(result, convey.ShouldNotContainKey, tracespec.ReasoningTokens)
-		convey.So(result, convey.ShouldNotContainKey, tracespec.Tokens)
+		convey.So(result[tracespec.InputTokens], convey.ShouldEqual, 6900)
+		convey.So(result[tracespec.InputCachedTokens], convey.ShouldEqual, 3265)
+		convey.So(result[tracespec.OutputTokens], convey.ShouldEqual, 69)
+		convey.So(result[tracespec.ReasoningTokens], convey.ShouldEqual, 12)
+		convey.So(result[tracespec.Tokens], convey.ShouldEqual, 6901)
 	})
 }
 
