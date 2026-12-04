@@ -419,9 +419,10 @@ func (d defaultDataParser) ParseStreamOutput(ctx context.Context, info *callback
 
 func (d defaultDataParser) ParseChatModelStreamOutput(ctx context.Context, output *schema.StreamReader[callbacks.CallbackOutput]) map[string]any {
 	var (
-		chunks  []*schema.Message
-		onceSet bool
-		tags    = make(spanTags)
+		fallback *model.TokenUsage
+		chunks   []*schema.Message
+		onceSet  bool
+		tags     = make(spanTags)
 	)
 
 	level := getGraphNodeLevelFromCtx(ctx)
@@ -434,6 +435,7 @@ func (d defaultDataParser) ParseChatModelStreamOutput(ctx context.Context, outpu
 				break
 			}
 
+			setTokenUsageTags(tags, fallback)
 			return tags.setTags(getErrorTags(ctx, recvErr))
 		}
 
@@ -442,6 +444,7 @@ func (d defaultDataParser) ParseChatModelStreamOutput(ctx context.Context, outpu
 			continue
 		}
 
+		fallback = mergeCallbackUsage(fallback, cbOutput.TokenUsage)
 		if cbOutput.Message != nil {
 			chunks = append(chunks, cbOutput.Message)
 		}
@@ -466,17 +469,19 @@ func (d defaultDataParser) ParseChatModelStreamOutput(ctx context.Context, outpu
 		}
 	} else {
 		tags.set(tracespec.Output, convertModelOutput(&model.CallbackOutput{Message: msg}))
-		setTokenUsageTags(tags, getMessageMetaTokenUsage(msg))
+		fallback = preferMessageUsage(getMessageMetaTokenUsage(msg), fallback)
 		if level == 2 {
 			collectOutput.addMessages(convertModelMessage(msg))
 		}
 	}
 
+	setTokenUsageTags(tags, fallback)
 	return tags
 }
 
 func (d defaultDataParser) ParseAgenticModelStreamOutput(ctx context.Context, output *schema.StreamReader[callbacks.CallbackOutput]) map[string]any {
 	var (
+		fallback  *model.TokenUsage
 		chunks    []*schema.AgenticMessage
 		onceSet   bool
 		tags      = make(spanTags)
@@ -493,6 +498,7 @@ func (d defaultDataParser) ParseAgenticModelStreamOutput(ctx context.Context, ou
 				break
 			}
 
+			setTokenUsageTags(tags, fallback)
 			return tags.setTags(getErrorTags(ctx, recvErr))
 		}
 
@@ -501,6 +507,7 @@ func (d defaultDataParser) ParseAgenticModelStreamOutput(ctx context.Context, ou
 			continue
 		}
 
+		fallback = mergeCallbackUsage(fallback, cbOutput.TokenUsage)
 		if cbOutput.Message != nil {
 			chunks = append(chunks, cbOutput.Message)
 		}
@@ -533,13 +540,53 @@ func (d defaultDataParser) ParseAgenticModelStreamOutput(ctx context.Context, ou
 		}
 	} else {
 		tags.set(tracespec.Output, convertAgenticModelOutput(&model.AgenticCallbackOutput{Message: msg}))
-		setTokenUsageTags(tags, getAgenticMessageMetaTokenUsage(msg))
+		fallback = preferMessageUsage(getAgenticMessageMetaTokenUsage(msg), fallback)
 		if level == 2 {
 			collectOutput.addMessages(expandAgenticModelMessage(msg)...)
 		}
 	}
 
+	setTokenUsageTags(tags, fallback)
 	return tags
+}
+
+// mergeCallbackUsage combines cumulative/partial snapshots, not token deltas.
+// Zero fields cannot distinguish absent values from explicit zero in Eino's usage
+// type. Keep the latest nonzero value for each reported field without summing.
+func mergeCallbackUsage(previous, next *model.TokenUsage) *model.TokenUsage {
+	if next == nil {
+		return previous
+	}
+	if previous == nil {
+		copy := *next
+		return &copy
+	}
+	out := *previous
+	if next.PromptTokens != 0 {
+		out.PromptTokens = next.PromptTokens
+	}
+	if next.CompletionTokens != 0 {
+		out.CompletionTokens = next.CompletionTokens
+	}
+	if next.TotalTokens != 0 {
+		out.TotalTokens = next.TotalTokens
+	}
+	if next.PromptTokenDetails.CachedTokens != 0 {
+		out.PromptTokenDetails.CachedTokens = next.PromptTokenDetails.CachedTokens
+	}
+	if next.CompletionTokensDetails.ReasoningTokens != 0 {
+		out.CompletionTokensDetails.ReasoningTokens = next.CompletionTokensDetails.ReasoningTokens
+	}
+	return &out
+}
+
+// Prefer the framework's concatenated message usage as a whole when present.
+// Callback-only usage is a compatibility fallback, not a second source to add.
+func preferMessageUsage(message, fallback *model.TokenUsage) *model.TokenUsage {
+	if message != nil {
+		return message
+	}
+	return fallback
 }
 
 func getMessageMetaTokenUsage(msg *schema.Message) *model.TokenUsage {
