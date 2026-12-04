@@ -355,33 +355,102 @@ func convFunctionToolCall(call *schema.FunctionToolCall) (*genai.Part, error) {
 }
 
 func convFunctionToolResult(result *schema.FunctionToolResult) (*genai.Part, error) {
-	text, err := functionToolResultContentToText(result.Content)
-	if err != nil {
-		return nil, err
+	if result == nil {
+		return nil, fmt.Errorf("function tool result is nil")
+	}
+	var text strings.Builder
+	var parts []*genai.FunctionResponsePart
+	for i, block := range result.Content {
+		if block == nil {
+			return nil, fmt.Errorf("function tool result content block %d is nil", i)
+		}
+		var data, uri, mimeType string
+		switch block.Type {
+		case schema.FunctionToolResultContentBlockTypeText:
+			if block.Text == nil {
+				return nil, fmt.Errorf("function tool result text block %d is nil", i)
+			}
+			text.WriteString(block.Text.Text)
+			continue
+		case schema.FunctionToolResultContentBlockTypeImage:
+			if block.Image == nil {
+				return nil, fmt.Errorf("function tool result image block %d is nil", i)
+			}
+			data, uri, mimeType = block.Image.Base64Data, block.Image.URL, block.Image.MIMEType
+			if uri == "" {
+				uri = block.Image.FileID
+			}
+		case schema.FunctionToolResultContentBlockTypeAudio:
+			if block.Audio == nil {
+				return nil, fmt.Errorf("function tool result audio block %d is nil", i)
+			}
+			data, uri, mimeType = block.Audio.Base64Data, block.Audio.URL, block.Audio.MIMEType
+			if uri == "" {
+				uri = block.Audio.FileID
+			}
+		case schema.FunctionToolResultContentBlockTypeVideo:
+			if block.Video == nil {
+				return nil, fmt.Errorf("function tool result video block %d is nil", i)
+			}
+			data, uri, mimeType = block.Video.Base64Data, block.Video.URL, block.Video.MIMEType
+			if uri == "" {
+				uri = block.Video.FileID
+			}
+		case schema.FunctionToolResultContentBlockTypeFile:
+			if block.File == nil {
+				return nil, fmt.Errorf("function tool result file block %d is nil", i)
+			}
+			data, uri, mimeType = block.File.Base64Data, block.File.URL, block.File.MIMEType
+			if uri == "" {
+				uri = block.File.FileID
+			}
+		default:
+			return nil, fmt.Errorf("unsupported function tool result content block type: %s", block.Type)
+		}
+		part, err := convFunctionResponseMedia(data, uri, mimeType)
+		if err != nil {
+			return nil, fmt.Errorf("function tool result content block %d: %w", i, err)
+		}
+		parts = append(parts, part)
 	}
 	response := make(map[string]any)
-	err = sonic.UnmarshalString(text, &response)
-	if err != nil {
-		response["output"] = text
+	if err := sonic.UnmarshalString(text.String(), &response); err != nil || response == nil {
+		response = map[string]any{"output": text.String()}
 	}
-	part := genai.NewPartFromFunctionResponse(result.Name, response)
+	part := genai.NewPartFromFunctionResponseWithParts(result.Name, response, parts)
 	part.FunctionResponse.ID = result.CallID
 	return part, nil
 }
 
-func functionToolResultContentToText(content []*schema.FunctionToolResultContentBlock) (string, error) {
-	if len(content) > 1 {
-		return "", fmt.Errorf("multiple function tool result content blocks are not supported, got %d", len(content))
+func convFunctionResponseMedia(data, uri, mimeType string) (*genai.FunctionResponsePart, error) {
+	if strings.TrimSpace(mimeType) == "" {
+		return nil, fmt.Errorf("MIMEType is required for media")
 	}
-	for _, block := range content {
-		switch block.Type {
-		case schema.FunctionToolResultContentBlockTypeText:
-			return block.Text.Text, nil
-		default:
-			return "", fmt.Errorf("unsupported function tool result content block type: %s", block.Type)
+	if data != "" {
+		// Accept raw base64 or a base64 data URL, not arbitrary comma-prefixed text.
+		if strings.Contains(data, ",") {
+			header, _, _ := strings.Cut(data, ",")
+			if !strings.HasPrefix(header, "data:") || !strings.HasSuffix(header, ";base64") {
+				return nil, fmt.Errorf("invalid base64 data URL")
+			}
 		}
+		decoded, err := decodeBase64DataURL(data)
+		if err != nil {
+			return nil, err
+		}
+		if len(decoded) == 0 {
+			return nil, fmt.Errorf("media data is empty")
+		}
+		return genai.NewFunctionResponsePartFromBytes(decoded, mimeType), nil
 	}
-	return "", nil
+	if uri != "" {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(uri)), "file:") {
+			return nil, fmt.Errorf("local file URLs are not supported")
+		}
+		// FileData is supported only by compatible backends (e.g. Vertex AI).
+		return genai.NewFunctionResponsePartFromURI(uri, mimeType), nil
+	}
+	return nil, fmt.Errorf("media requires Base64Data, URL or FileID")
 }
 
 func convAgenticResponse(resp *genai.GenerateContentResponse, lastType schema.ContentBlockType) (*schema.AgenticMessage, error) {
